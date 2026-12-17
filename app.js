@@ -303,8 +303,9 @@
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
   const fig = name => window.Figures.svgFor(name);
   function safetyHTML() {
-    const keys = ['Breathing', 'Gastritis', 'Blood thinner', 'Short on time'];
-    const rs = plan.rules.filter(r => keys.includes(r.key));
+    // Show every rule except the training-method ones, so personal notes from the sheet appear here.
+    const skip = ['Effort', 'Progression', 'Stall', 'Schedule', 'Warm-up', 'Mobility test'];
+    const rs = plan.rules.filter(r => !skip.includes(r.key));
     if (!rs.length) return '';
     return `<div class="card safety"><h3>Before you start</h3>${rs.map(r => `<p><b>${esc(r.key)}:</b> ${esc(r.text)}</p>`).join('')}</div>`;
   }
