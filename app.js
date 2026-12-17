@@ -73,20 +73,31 @@
   const week = () => settings.week || plan.week || 1;
 
   // ---------- history and progression ----------
+  // Dates from the sheet may come as 17.12.2026, 12/17/2026 or 2026-12-17. Turn them all into 2026-12-17.
+  function normDate(v) {
+    v = String(v || '').trim();
+    let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+    m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+    if (m) { const dot = v.includes('.'); const d = dot ? m[1] : m[2], mo = dot ? m[2] : m[1]; return m[3] + '-' + mo.padStart(2, '0') + '-' + d.padStart(2, '0'); }
+    return v;
+  }
+  const isBW = name => /pull-up|chin-up|\bdip|push-up/i.test(name || '');
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   function entriesFor(name) {
     const map = {};
     remoteLog.slice(1).forEach(r => {
       if (!r || r[3] !== name) return;
+      const date = normDate(r[0]);
       const reps = r.slice(5, 9).join(',').split(/[,\s]+/).map(Number).filter(n => n > 0);
       if (!reps.length) return;
-      map[String(r[0]) + '|' + name] = { date: String(r[0]), load: r[4], reps };
+      map[date + '|' + name] = { date, load: r[4], reps };
     });
     history.forEach(s => (s.items || []).forEach(it => {
       if (it.name !== name || it.skipped || it.type !== 'lift') return;
       const done = it.sets.filter(x => x.done && +x.reps > 0);
       if (!done.length) return;
-      map[s.date + '|' + name] = { date: s.date, load: loadText(done), reps: done.map(x => +x.reps) };
+      map[s.date + '|' + name] = { date: s.date, load: loadText(done, name), reps: done.map(x => +x.reps) };
     }));
     return Object.values(map).sort((a, b) => (a.date < b.date ? 1 : -1));
   }
@@ -98,8 +109,9 @@
     if (two.every(x => x.reps.some(r => r < t.min))) return { cls: 'down', text: 'Below the range 2 sessions: go 5-10% lighter this week' };
     return null;
   }
-  function loadText(sets) {
-    const ls = sets.map(s => String(s.kg || '').trim() || 'BW');
+  function loadText(sets, name) {
+    const bw = isBW(name);
+    const ls = sets.map(s => { const k = String(s.kg || '').trim(); return !k ? 'BW' : (bw && /^\d/.test(k) ? 'BW+' + k : k); });
     return ls.every(l => l === ls[0]) ? ls[0] : ls.join('/');
   }
   function nextDay() {
@@ -118,7 +130,7 @@
   }
   function makeLift(it) {
     const t = parseSR(it.sr), e = entriesFor(it.name)[0];
-    const kg = e ? String(e.load).split('/')[0].replace(/^BW$/i, '') : '';
+    const kg = e ? String(e.load).split('/').pop().replace(/^BW\+?/i, '') : '';
     return { type: 'lift', slot: it.slot, name: it.name, sr: it.sr, rest: it.rest, effort: it.effort, up: it.up, cue: it.cue, planLast: it.last,
       sets: Array.from({ length: t.sets || 3 }, () => ({ kg, reps: '', done: false })), rir: '', notes: '', skipped: false };
   }
@@ -151,7 +163,7 @@
       if (!done.length) return;
       const reps = done.map(x => String(x.reps || ''));
       const cells = [reps[0] || '', reps[1] || '', reps[2] || '', reps.slice(3).join(', ')];
-      rows.push(base.concat([it.name, loadText(done)], cells, [it.rir, it.notes || '']));
+      rows.push(base.concat([it.name, loadText(done, it.name)], cells, [it.rir, it.notes || '']));
     });
     const md = (s.mob || []).filter(m => m.done).length;
     if ((s.mob || []).length) rows.push(base.concat(['Mobility', '', '', '', '', '', '', `Done ${md} of ${s.mob.length}`]));
@@ -206,7 +218,7 @@
 
   // ---------- rest timer, vibration, staying alive with the screen off ----------
   let rest = null; // {endAt, label, total}
-  let tick = null, audio = null, wake = null;
+  let tick = null, mobTickId = null, audio = null, wake = null;
   function silentWav() {
     const sr = 8000, n = sr * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
     const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
@@ -217,7 +229,7 @@
   function keepAlive() {
     // Silent audio keeps Android from pausing the page while the screen is off. It plays no sound.
     try {
-      if (!audio) { audio = new Audio(silentWav()); audio.loop = true; audio.volume = 0; }
+      if (!audio) { audio = new Audio(silentWav()); audio.loop = true; }
       audio.play().catch(() => {});
       if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Rest timer running', artist: 'Workout' });
     } catch (e) {}
@@ -225,15 +237,16 @@
   function stopKeepAlive() { if (audio) audio.pause(); }
   function startRest(secs, label) {
     rest = { endAt: Date.now() + secs * 1000, total: secs, label };
+    store.set('rest', rest);
     keepAlive();
     clearInterval(tick); tick = setInterval(onTick, 250);
     drawRest();
   }
-  function stopRest() { rest = null; clearInterval(tick); drawRest(); }
+  function stopRest() { rest = null; store.set('rest', null); clearInterval(tick); drawRest(); }
   function onTick() {
     if (!rest) return;
     if (Date.now() >= rest.endAt) {
-      const label = rest.label; rest = null; clearInterval(tick);
+      const label = rest.label; rest = null; store.set('rest', null); clearInterval(tick);
       alertBuzz('Rest is over', label);
       drawRest(true);
       setTimeout(() => { if (!rest && !mobRun) stopKeepAlive(); }, 3000);
@@ -244,7 +257,7 @@
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const reg = await navigator.serviceWorker.ready;
-        reg.showNotification(title, { body, tag: 'rest', renotify: true, vibrate: VIBE, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+        reg.showNotification(title, { body, tag: 'rest', renotify: true, vibrate: VIBE, icon: new URL('icons/icon-192.png', location.href).href });
       } catch (e) {}
     }
   }
@@ -277,7 +290,7 @@
     const holds = [];
     for (let s = 1; s <= t.sets; s++) (t.side ? ['left', 'right'] : ['']).forEach(side => holds.push(`Set ${s}${side ? ', ' + side : ''}`));
     mobRun = { i, holds, k: 0, secs: t.secs, endAt: Date.now() + t.secs * 1000 };
-    keepAlive(); clearInterval(tick); tick = setInterval(mobTick, 250); render();
+    keepAlive(); clearInterval(mobTickId); mobTickId = setInterval(mobTick, 250); render();
   }
   function mobTick() {
     if (!mobRun) return;
@@ -288,7 +301,7 @@
       if (mobRun.k >= mobRun.holds.length) {
         current.mob[mobRun.i].done = true; save();
         alertBuzz('Stretch done', current.mob[mobRun.i].name);
-        mobRun = null; clearInterval(tick); render(); setTimeout(() => { if (!rest && !mobRun) stopKeepAlive(); }, 3000); return;
+        mobRun = null; clearInterval(mobTickId); render(); setTimeout(() => { if (!rest && !mobRun) stopKeepAlive(); }, 3000); return;
       }
       try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
       if (document.hidden) alertBuzz('Switch', mobRun.holds[mobRun.k]);
@@ -339,11 +352,11 @@
       ${v ? `<div class="flag ${v.cls}">${esc(v.text)}</div>` : ''}
       <div class="muted small">Move up when: ${esc(it.up)}</div>`;
     if (!it.skipped) {
-      h += `<div class="sets"><div class="sethead"><span>Set</span><span>kg</span><span>${unit}</span><span></span></div>`;
+      h += `<div class="sets"><div class="sethead"><span>Set</span><span>${isBW(it.name) ? '+kg' : 'kg'}</span><span>${unit}</span><span></span></div>`;
       it.sets.forEach((s, k) => {
         const ph = e && e.reps[k] ? e.reps[k] : (t.max ? t.min + '-' + t.max : '');
         h += `<div class="set ${s.done ? 'done' : ''}"><span class="sn">${k + 1}</span>
-          <input inputmode="decimal" placeholder="BW" value="${esc(s.kg)}" data-in="kg" data-i="${i}" data-k="${k}">
+          <input inputmode="decimal" placeholder="${isBW(it.name) ? 'BW' : 'kg'}" value="${esc(s.kg)}" data-in="kg" data-i="${i}" data-k="${k}">
           <input inputmode="numeric" placeholder="${esc(ph)}" value="${esc(s.reps)}" data-in="reps" data-i="${i}" data-k="${k}">
           <button class="btn chk ${s.done ? 'on' : ''}" data-act="setDone" data-i="${i}" data-k="${k}" aria-label="Set done">✓</button></div>`;
       });
@@ -388,7 +401,7 @@
         h += '<ul class="sum">' + s.items.map(it => {
           if (it.skipped) return `<li>${esc(it.name)}: skipped</li>`;
           const d = it.sets.filter(x => x.done);
-          return d.length ? `<li>${esc(it.name)}: ${esc(loadText(d))} kg × ${d.map(x => esc(x.reps)).join(', ')}${it.rir !== '' ? ' · RIR ' + esc(it.rir) : ''}</li>` : '';
+          return d.length ? `<li>${esc(it.name)}: ${esc(loadText(d, it.name))} kg × ${d.map(x => esc(x.reps)).join(', ')}${it.rir !== '' ? ' · RIR ' + esc(it.rir) : ''}</li>` : '';
         }).join('') + '</ul>';
         if (s.notes) h += `<p class="muted">${esc(s.notes)}</p>`;
         if (!s.synced) h += `<button class="btn danger sm" data-act="delHist" data-v="${esc(s.id)}">Delete</button>`;
@@ -425,7 +438,7 @@
     const t = e.target;
     if (t.dataset.in && current) {
       const it = current.items[+t.dataset.i];
-      if (t.dataset.in === 'kg' || t.dataset.in === 'reps') it.sets[+t.dataset.k][t.dataset.in] = t.value.trim();
+      if (t.dataset.in === 'kg' || t.dataset.in === 'reps') it.sets[+t.dataset.k][t.dataset.in] = t.value.trim().replace(',', '.');
       if (t.dataset.in === 'notes') it.notes = t.value;
       if (t.dataset.in === 'snotes') current.notes = t.value;
       save();
@@ -451,7 +464,15 @@
       case 'warm': current.warm[i].done = !current.warm[i].done; save(); render(); break;
       case 'setDone': {
         const s = it.sets[+b.dataset.k];
-        s.done = !s.done; save();
+        if (!s.done && !(+s.reps > 0)) {
+          const f = $(`[data-in=reps][data-i="${i}"][data-k="${b.dataset.k}"]`);
+          toast('Type your reps first'); if (f) { f.classList.add('need'); f.focus(); }
+          return;
+        }
+        s.done = !s.done;
+        // Carry this weight forward to later sets that are still empty.
+        if (s.done && s.kg) it.sets.slice(+b.dataset.k + 1).forEach(x => { if (!x.done && !x.kg) x.kg = s.kg; });
+        save();
         if (s.done) {
           const nextIdx = it.sets.findIndex(x => !x.done);
           let label;
@@ -473,8 +494,8 @@
       case 'restAdj': if (rest) { rest.endAt += +v * 1000; rest.total = Math.max(rest.total, Math.ceil((rest.endAt - Date.now()) / 1000)); drawRest(); } break;
       case 'restSkip': stopRest(); stopKeepAlive(); break;
       case 'restClose': $('#restbar').hidden = true; break;
-      case 'mobStart': stopRest(); startMob(i); break;
-      case 'mobStop': mobRun = null; clearInterval(tick); stopKeepAlive(); render(); break;
+      case 'mobStart': if (mobRun) return; startMob(i); break;
+      case 'mobStop': mobRun = null; clearInterval(mobTickId); if (!rest) stopKeepAlive(); render(); break;
       case 'mobDone': current.mob[i].done = !current.mob[i].done; save(); render(); break;
       case 'finish': finishSession(); break;
       case 'discard': if (confirm('Discard this session? Nothing will be saved.')) { current = null; stopRest(); stopKeepAlive(); releaseWake(); save(); view = 'home'; render(); } break;
@@ -492,7 +513,19 @@
   });
 
   // ---------- start ----------
+  // Android back button: go back to the start screen instead of closing the app.
+  window.history.replaceState({ v: 'root' }, '');
+  window.history.pushState({ v: 'app' }, '');
+  window.addEventListener('popstate', () => {
+    if (view !== 'home') { view = 'home'; render(); window.scrollTo(0, 0); }
+    window.history.pushState({ v: 'app' }, '');
+  });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   render();
+  const savedRest = store.get('rest', null);
+  if (savedRest && current) {
+    if (savedRest.endAt > Date.now()) { rest = savedRest; tick = setInterval(onTick, 250); drawRest(); }
+    else store.set('rest', null);
+  }
   loadSheet(false).then(() => syncNow());
 })();

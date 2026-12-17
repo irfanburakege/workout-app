@@ -17,10 +17,22 @@ function tab_(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name);
   return sh ? sh.getDataRange().getDisplayValues() : [];
 }
+// Session Log with dates as yyyy-MM-dd, whatever the sheet's date format is.
+function log_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(LOG_TAB);
+  if (!sh) return [];
+  const range = sh.getDataRange(), raw = range.getValues(), shown = range.getDisplayValues();
+  const tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  return shown.map(function (row, i) {
+    const v = raw[i][0];
+    if (v instanceof Date) row[0] = Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+    return row;
+  });
+}
 
 function doGet(e) {
   if (!tokenOk_(e.parameter.token)) return out_({ ok: false, error: 'wrong token' });
-  return out_({ ok: true, plan: tab_('Plan'), options: tab_('Options'), rules: tab_('Block and Rules'), log: tab_(LOG_TAB) });
+  return out_({ ok: true, plan: tab_('Plan'), options: tab_('Options'), rules: tab_('Block and Rules'), log: log_() });
 }
 
 function doPost(e) {

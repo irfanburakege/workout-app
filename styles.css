@@ -4,7 +4,7 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-u
 main{padding:12px 12px 170px;max-width:640px;margin:0 auto}
 h1{font-size:26px;margin:0}h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:22px 4px 8px}h3{margin:0 0 4px;font-size:18px}
 p{margin:6px 0}.muted{color:var(--muted)}.small{font-size:13px}.center{text-align:center;flex:1}
-.top{display:flex;gap:12px;align-items:center;margin:6px 0 14px}.top .sub{color:var(--muted);font-size:14px}
+.top{display:flex;gap:12px;align-items:center;margin:6px 0 14px}.top>h1:first-child{flex:none}.top:not(:has(.btn)){flex-direction:column;align-items:flex-start;gap:2px}.top .sub{color:var(--muted);font-size:14px}
 .card{display:block;width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:10px 0;color:inherit;text-align:left;font:inherit}
 .card.warn{border-color:var(--warn)}.card.safety{border-color:#5b4a2a;background:#1d1a14}.card.safety p{font-size:14px}
 .btn{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;min-height:48px;padding:10px 14px;font:600 16px system-ui,sans-serif}
@@ -42,6 +42,9 @@ label{display:block;font-size:14px;color:var(--muted);margin:8px 0}label input{m
 .restbar.over{background:var(--acc);color:#06281b}.restbar.over .rt-l{color:#06281b;font-weight:800;font-size:20px}.rt-n{flex:1;font-weight:700}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#0b0d11ee;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;border:0;color:var(--muted);min-height:60px;font:600 15px system-ui}nav button.on{color:var(--acc)}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;background:#2a2f3a;padding:10px 16px;border-radius:12px;z-index:9;max-width:90%}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:160px;background:#2a2f3a;padding:10px 16px;border-radius:12px;z-index:9;max-width:90%}
 .rowbtn{background:none;border:0;color:inherit;font:inherit;width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;padding:0}
 .sum{margin:8px 0;padding-left:18px;font-size:14px}
+input.need{border-color:var(--warn);box-shadow:0 0 0 2px #f5b84a55}
+.btn.sm{min-width:48px}
+input::placeholder,textarea::placeholder{color:#4d5463;font-weight:400}
