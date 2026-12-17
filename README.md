@@ -32,3 +32,11 @@ If the alert makes a sound, long-press the notification > settings, turn sound o
 - `data.js`: built-in copy of the plan, used until the sheet is connected (health notes left out on purpose)
 - `sw.js`, `manifest.json`, `icons/`: offline use and install
 - `apps-script/Code.gs`: the sheet bridge
+
+## What's in the app
+- Workout: Days A, B, C from your Plan tab, 8-week block strip (tap a week), deload week fills in half the sets and about 10% less weight, mobility test inputs in test weeks.
+- During a session: weight and reps per set, vibrating rest timer, add or remove sets, swap, skip, add an exercise (from your plan or a new name), remove one for today.
+- After a session: summary with time, sets, kg lifted and new personal records.
+- History: month calendar of training days (this phone and your sheet) and each session's details.
+- Progress: sessions per week, per-exercise best weight, estimated max and volume charts, body weight log (saved to Session Log as "Body weight"), mobility test results.
+- Settings > Edit days: add, remove or reorder exercises per day. Changes stay on the phone; your sheet is not changed.

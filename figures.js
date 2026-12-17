@@ -1,4 +1,4 @@
-// Stick-figure drawings for each exercise. Each pose moves between frame a and frame b.
+// Shaded 3D-style figures for each exercise. Each pose moves between frame a and frame b.
 (function () {
   const SIDE = 'h:60,19 n:60,27 p:60,54 k1:61,72 f1:61,90 k2:59,72 f2:59,90 e1:61,41 w1:62,54 e2:59,41 w2:58,54';
   const FRONT = 'h:60,19 n:60,27 p:60,54 k1:56,72 f1:55,90 k2:64,72 f2:65,90 e1:53,40 w1:51,53 e2:67,40 w2:69,53';
@@ -110,6 +110,7 @@
   ];
 
   function poseKey(name) {
+    if (P[name]) return name;
     for (const [re, key] of MAP) {
       if (re.test(name)) {
         if (key === null) return /leg press/i.test(name) ? 'calfPress' : 'calfStand';
@@ -132,32 +133,74 @@
     return `<circle class="${cls}" cx="${f(C[0])}" cy="${f(C[1])}" r="${r}">` + anim('cx', C[0], C2[0]) + anim('cy', C[1], C2[1]) + '</circle>';
   }
 
-  const BONES = [['n', 'p', 'body'], ['p', 'k2', 'far'], ['k2', 'f2', 'far'], ['n', 'e2', 'far'], ['e2', 'w2', 'far'],
-    ['p', 'k1', 'body'], ['k1', 'f1', 'body'], ['n', 'e1', 'body'], ['e1', 'w1', 'body']];
+  // 3D mannequin look: each limb is a shaded tube (dark rim, mid tone, light highlight), joints are shaded balls.
+  const LIMBS_FAR = [['p', 'k2'], ['k2', 'f2'], ['n', 'e2'], ['e2', 'w2']];
+  const LIMBS_NEAR = [['p', 'k1'], ['k1', 'f1'], ['n', 'e1'], ['e1', 'w1']];
+  const W = { thigh: 9.2, shin: 7.6, upper: 7.4, fore: 6.4 };
+  const width = (s, e) => (s === 'p' ? W.thigh : s[0] === 'k' ? W.shin : s === 'n' ? W.upper : W.fore);
+  function tube(A, B, A2, B2, w, far) {
+    const g = far ? 'far' : 'near';
+    return line(A, B, A2, B2, `rim ${g}" stroke-width="${f(w + 2)}`) +
+      line(A, B, A2, B2, `mid ${g}" stroke-width="${f(w)}`) +
+      `<g transform="translate(-0.9,-1)">${line(A, B, A2, B2, `hi ${g}" stroke-width="${f(w * 0.34)}`)}</g>`;
+  }
+  function ball(C, C2, r, cls) { return circle(C, C2, r, cls); }
+  function person(a, b) {
+    let o = '';
+    LIMBS_FAR.forEach(([s, e]) => { o += tube(a[s], a[e], b[s], b[e], width(s, e), true); });
+    ['k2', 'e2'].forEach(k => { o += ball(a[k], b[k], 3.7, 'jt far'); });
+    o += ball(a.f2, b.f2, 4, 'jt far') + ball(a.w2, b.w2, 3.6, 'jt far');
+    // torso: chest and hips as one thick tube, with a lighter front
+    o += tube(a.n, a.p, b.n, b.p, 15, false);
+    o += ball(a.p, b.p, 6.4, 'jt') + ball(a.n, b.n, 5.6, 'jt');
+    LIMBS_NEAR.forEach(([s, e]) => { o += tube(a[s], a[e], b[s], b[e], width(s, e), false); });
+    ['k1', 'e1'].forEach(k => { o += ball(a[k], b[k], 3.9, 'jt'); });
+    o += ball(a.f1, b.f1, 4.2, 'jt') + ball(a.w1, b.w1, 3.8, 'jt');
+    o += circle(a.h, b.h, 7.4, 'head');
+    return o;
+  }
 
   function svgFor(name) {
     const P0 = P[poseKey(name)];
     const base = P0.base ? parse(P0.base) : {};
     const a = parse(P0.a, base);
     const b = parse(P0.b, a);
-    let out = `<svg viewBox="0 0 120 96" class="fig" role="img" aria-label="${name.replace(/"/g, '')}">` + (P0.s || '');
+    // shadow on the floor under the body
+    const sx = (a.p[0] + a.f1[0] + a.f2[0]) / 3;
+    let out = `<svg viewBox="8 2 104 92" class="fig" role="img" aria-label="${name.replace(/"/g, '')}">` +
+      `<ellipse class="shadow" cx="${f(sx)}" cy="91.5" rx="30" ry="4"/>` + (P0.s || '');
+    let front = '';
     (P0.j || []).forEach(j => {
       if (j[0] === 'l') out += line(a[j[1]], a[j[2]], b[j[1]], b[j[2]], j[3]);
-      if (j[0] === 'c') out += circle(a[j[1]], b[j[1]], j[2], j[3]);
+      if (j[0] === 'c') front += circle(a[j[1]], b[j[1]], j[2] + 1, j[3]);
       if (j[0] === 'f') out += line(a[j[1]], [j[2], j[3]], b[j[1]], [j[2], j[3]], j[4]);
       if (j[0] === 'o') {
         const A = a[j[1]], B = b[j[1]];
-        out += line([A[0] + j[2], A[1] + j[3]], [A[0] + j[4], A[1] + j[5]], [B[0] + j[2], B[1] + j[3]], [B[0] + j[4], B[1] + j[5]], j[6]);
+        front += line([A[0] + j[2], A[1] + j[3]], [A[0] + j[4], A[1] + j[5]], [B[0] + j[2], B[1] + j[3]], [B[0] + j[4], B[1] + j[5]], j[6]);
       }
       if (j[0] === 'm') {
         const mid = (o) => [(o[j[1]][0] + o[j[2]][0]) / 2, (o[j[1]][1] + o[j[2]][1]) / 2];
         out += line(mid(a), [j[3], j[4]], mid(b), [j[3], j[4]], j[5]);
       }
     });
-    BONES.forEach(([s, e, cls]) => { out += line(a[s], a[e], b[s], b[e], cls); });
-    out += circle(a.h, b.h, 6, 'head');
-    return out + '</svg>';
+    return out + person(a, b) + front + '</svg>';
   }
+
+  // Shared shading, added once to the page.
+  function defs() {
+    if (document.getElementById('fig-defs')) return;
+    const d = document.createElement('div');
+    d.innerHTML = `<svg id="fig-defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+      <radialGradient id="gBall" cx=".34" cy=".3" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#c9d5e6"/><stop offset=".8" stop-color="#6c7d98"/><stop offset="1" stop-color="#3a4558"/></radialGradient>
+      <radialGradient id="gBallFar" cx=".34" cy=".3" r=".75"><stop offset="0" stop-color="#aebcd1"/><stop offset=".5" stop-color="#6d7b93"/><stop offset="1" stop-color="#2c3442"/></radialGradient>
+      <radialGradient id="gHead" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".3" stop-color="#d7e0ee"/><stop offset=".75" stop-color="#7d8ea9"/><stop offset="1" stop-color="#3d485c"/></radialGradient>
+      <radialGradient id="gWt" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#b9ffe0"/><stop offset=".45" stop-color="#3ddc97"/><stop offset="1" stop-color="#0f5a3b"/></radialGradient>
+      <radialGradient id="gShadow"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <linearGradient id="gPad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a96aa"/><stop offset="1" stop-color="#3a4250"/></linearGradient>
+    </defs></svg>`;
+    document.body.appendChild(d.firstElementChild);
+  }
+  if (document.body) defs(); else document.addEventListener('DOMContentLoaded', defs);
 
   window.Figures = { svgFor, poseKey, poses: P };
 })();
