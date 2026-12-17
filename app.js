@@ -334,25 +334,38 @@
     } catch (e) {}
   }
   function stopKeepAlive() { if (audio) audio.pause(); }
+  // The service worker keeps its own timer, so the alert still comes when Android pauses the page with the screen off.
+  let swAlarms = false;
+  function swPost(msg) {
+    try {
+      const c = navigator.serviceWorker && navigator.serviceWorker.controller;
+      if (!c) return false;
+      c.postMessage(msg); swAlarms = true; return true;
+    } catch (e) { return false; }
+  }
+  const setAlarms = (key, list) => swPost({ type: 'alarms', key, list, icon: new URL('icons/icon-192.png', location.href).href, vibrate: VIBE });
+  function restAlarm() { setAlarms('rest', rest ? [{ at: rest.endAt, title: 'Rest is over', body: rest.label }] : []); }
   function startRest(secs, label) {
     rest = { endAt: Date.now() + secs * 1000, total: secs, label };
-    store.set('rest', rest);
+    store.set('rest', rest); restAlarm();
     keepAlive();
     clearInterval(tick); tick = setInterval(onTick, 250);
     drawRest();
   }
-  function stopRest() { rest = null; store.set('rest', null); clearInterval(tick); drawRest(); }
+  function stopRest() { rest = null; store.set('rest', null); clearInterval(tick); restAlarm(); drawRest(); }
   function onTick() {
     if (!rest) return;
     if (Date.now() >= rest.endAt) {
       const label = rest.label; rest = null; store.set('rest', null); clearInterval(tick);
-      alertBuzz('Rest is over', label);
+      alertBuzz('Rest is over', label, true);
       drawRest(true);
       setTimeout(() => { if (!rest && !mobRun) stopKeepAlive(); }, 3000);
     } else drawRest();
   }
-  async function alertBuzz(title, body) {
+  async function alertBuzz(title, body, swHandles) {
     try { navigator.vibrate && navigator.vibrate(VIBE); } catch (e) {}
+    // When the service worker has the alarm, it shows the notification itself.
+    if (swHandles && swAlarms) return;
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const reg = await navigator.serviceWorker.ready;
@@ -388,7 +401,9 @@
     const m = current.mob[i], t = parseSR(m.sr);
     const holds = [];
     for (let s = 1; s <= t.sets; s++) (t.side ? ['left', 'right'] : ['']).forEach(side => holds.push(`Set ${s}${side ? ', ' + side : ''}`));
-    mobRun = { i, holds, k: 0, secs: t.secs, endAt: Date.now() + t.secs * 1000 };
+    const t0 = Date.now(), ends = holds.map((_, k) => t0 + (k + 1) * t.secs * 1000 + k * 3000); // 3 s to switch
+    mobRun = { i, holds, k: 0, secs: t.secs, ends, endAt: ends[0] };
+    setAlarms('mob', ends.map((at, k) => k < ends.length - 1 ? { at, title: 'Switch', body: holds[k + 1] } : { at, title: 'Stretch done', body: m.name }));
     keepAlive(); clearInterval(mobTickId); mobTickId = setInterval(mobTick, 250); render();
   }
   function mobTick() {
@@ -396,15 +411,16 @@
     const el = $('#mobt');
     const left = Math.ceil((mobRun.endAt - Date.now()) / 1000);
     if (left <= 0) {
-      mobRun.k++;
+      // Catch up if the page was paused through more than one hold.
+      while (mobRun.k < mobRun.ends.length && Date.now() >= mobRun.ends[mobRun.k]) mobRun.k++;
       if (mobRun.k >= mobRun.holds.length) {
         current.mob[mobRun.i].done = true; save();
-        alertBuzz('Stretch done', current.mob[mobRun.i].name);
+        alertBuzz('Stretch done', current.mob[mobRun.i].name, true);
         mobRun = null; clearInterval(mobTickId); render(); setTimeout(() => { if (!rest && !mobRun) stopKeepAlive(); }, 3000); return;
       }
       try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
-      if (document.hidden) alertBuzz('Switch', mobRun.holds[mobRun.k]);
-      mobRun.endAt = Date.now() + mobRun.secs * 1000 + 3000; // 3 s to switch
+      if (document.hidden && !swAlarms) alertBuzz('Switch', mobRun.holds[mobRun.k]);
+      mobRun.endAt = mobRun.ends[mobRun.k];
       render(); return;
     }
     if (el) el.textContent = `${mobRun.holds[mobRun.k]} · ${mmss(Math.min(left, mobRun.secs))}`;
@@ -719,7 +735,9 @@
       <div class="card"><h3>Week</h3><p class="muted small">Leave on "From sheet" to use the Current week cell in your Plan tab.</p>
         <div class="row gap"><button class="btn ${settings.week ? '' : 'primary'}" data-act="weekAuto">From sheet (${plan.week})</button></div></div>
       <div class="card"><h3>Rest alerts</h3>
-        <p class="muted small">Alerts vibrate only. With the screen off, the app shows a notification that vibrates. Notifications: <b>${esc(perm)}</b>.</p>
+        <p class="muted small">Alerts vibrate only. With the screen off, the app shows a notification, and Android decides whether that notification vibrates. Notifications: <b>${esc(perm)}</b>.</p>
+        ${perm !== 'granted' ? '<p class="small warnt">Notifications are not allowed yet, so the screen-off alert cannot come. Tap Allow notifications.</p>' : ''}
+        <p class="muted small">If the test does not vibrate with the screen off: long-press the Workout app icon, tap App info, then Notifications, turn notifications on, open the alert category and turn on Vibration. If you use it in Chrome without installing, do the same under Chrome, Notifications, Sites. Battery saver can also stop it.</p>
         <div class="row gap"><button class="btn" data-act="perm">Allow notifications</button><button class="btn" data-act="testBuzz">Test in 10 s</button></div>
         <label class="toggle"><input type="checkbox" data-set="keepAwake" ${settings.keepAwake ? 'checked' : ''}> Keep the screen on during a workout</label></div>
       <div class="card"><h3>Your days</h3><p class="muted small">Add, remove or reorder exercises for Day ${plan.order.join(', ')}.${Object.keys(custom).length ? ' You have changes.' : ''}</p><button class="btn" data-act="go" data-v="edit">Edit days</button></div>
@@ -834,18 +852,23 @@
         swaps[it.slot] = v; current.items[i] = makeLift(o); swapOpen = null; save(); render(); break;
       }
       case 'rir': it.rir = String(it.rir) === v ? '' : v; save(); render(); break;
-      case 'restAdj': if (rest) { rest.endAt += +v * 1000; rest.total = Math.max(rest.total, Math.ceil((rest.endAt - Date.now()) / 1000)); drawRest(); } break;
+      case 'restAdj': if (rest) { rest.endAt += +v * 1000; rest.total = Math.max(rest.total, Math.ceil((rest.endAt - Date.now()) / 1000)); store.set('rest', rest); restAlarm(); drawRest(); } break;
       case 'restSkip': stopRest(); stopKeepAlive(); break;
       case 'restClose': $('#restbar').hidden = true; break;
       case 'mobStart': if (mobRun) return; startMob(i); break;
-      case 'mobStop': mobRun = null; clearInterval(mobTickId); if (!rest) stopKeepAlive(); render(); break;
+      case 'mobStop': mobRun = null; clearInterval(mobTickId); setAlarms('mob', []); if (!rest) stopKeepAlive(); render(); break;
       case 'mobDone': current.mob[i].done = !current.mob[i].done; save(); render(); break;
       case 'finish': finishSession(); break;
       case 'discard': if (confirm('Discard this session? Nothing will be saved.')) { current = null; stopRest(); stopKeepAlive(); releaseWake(); save(); view = 'home'; render(); } break;
       case 'sync': syncNow(true); break;
       case 'test': loadSheet(true); break;
       case 'perm': if ('Notification' in window) Notification.requestPermission().then(() => render()); break;
-      case 'testBuzz': keepAlive(); startRest(10, 'Test alert'); toast('Turn the screen off now. It should vibrate in 10 seconds.'); break;
+      case 'testBuzz': {
+        const go = () => { keepAlive(); startRest(10, 'Test alert'); toast('Turn the screen off now. It should vibrate in 10 seconds.'); };
+        if ('Notification' in window && Notification.permission === 'default') { Notification.requestPermission().then(() => { render(); go(); }); break; }
+        if ('Notification' in window && Notification.permission === 'denied') toast('Notifications are blocked, so it can only vibrate while the screen is on. See the steps under Rest alerts.');
+        go(); break;
+      }
       case 'hist': openHist = openHist === v ? null : v; render(); break;
       case 'delHist': if (confirm('Delete this session from the phone?')) { history = history.filter(s => s.id !== v); save(); render(); } break;
       case 'export': {
@@ -867,7 +890,7 @@
   render();
   const savedRest = store.get('rest', null);
   if (savedRest && current) {
-    if (savedRest.endAt > Date.now()) { rest = savedRest; tick = setInterval(onTick, 250); drawRest(); }
+    if (savedRest.endAt > Date.now()) { rest = savedRest; tick = setInterval(onTick, 250); drawRest(); navigator.serviceWorker && navigator.serviceWorker.ready.then(() => setTimeout(restAlarm, 300)); }
     else store.set('rest', null);
   }
   loadSheet(false).then(() => syncNow());

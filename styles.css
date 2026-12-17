@@ -82,3 +82,4 @@ select{width:100%;background:#0c0e12;border:1px solid var(--line);color:var(--te
 nav button{font-size:14px}
 .btn.big.done{align-items:center;justify-content:center}
 .exhead .figbox{width:132px;height:110px}
+.warnt{color:var(--warn)}
